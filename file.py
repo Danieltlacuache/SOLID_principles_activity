@@ -1,148 +1,175 @@
-"""
-This module intentionally violates all five SOLID principles.
-Use it as a refactoring exercise to apply SOLID properly.
-"""
 
+from abc import ABC, abstractmethod
 import json
-import smtplib
 
 
 class Employee:
-    """Violates SRP: handles data, salary calculation, persistence, AND notifications."""
+    """Solo representa datos y lógica de negocio del empleado."""
 
-    def __init__(self, name, role, base_salary):
+    def __init__(self, name: str, role: str, base_salary: float):
         self.name = name
         self.role = role
         self.base_salary = base_salary
 
-    def calculate_salary(self):
-        # Salary logic embedded directly in the Employee class
-        if self.role == "manager":
-            return self.base_salary * 1.5
-        elif self.role == "developer":
-            return self.base_salary * 1.2
-        elif self.role == "intern":
-            return self.base_salary * 0.8
-        return self.base_salary
+    def calculate_salary(self) -> float:
+        multipliers = {
+            "manager": 1.5,
+            "developer": 1.2,
+            "intern": 0.8,
+        }
+        return self.base_salary * multipliers.get(self.role, 1.0)
 
-    def save_to_file(self, filename):
-        # Persistence logic mixed into the domain model
+
+
+class EmployeeRepository:
+    """Responsabilidad única: guardar empleados en archivo."""
+
+    def save_to_file(self, employee: Employee, filename: str):
         with open(filename, "w") as f:
             json.dump(
-                {"name": self.name, "role": self.role, "salary": self.calculate_salary()},
+                {"name": employee.name, "role": employee.role,
+                 "salary": employee.calculate_salary()},
                 f,
             )
 
-    def send_welcome_email(self):
-        # Notification logic also crammed in here
+
+
+class Notifier(ABC):
+    """Abstracción para notificaciones (también apoya DIP)."""
+
+    @abstractmethod
+    def send(self, to: str, message: str):
+        ...
+
+
+class EmailNotifier(Notifier):
+    """Implementación concreta de notificación por email."""
+
+    def send(self, to: str, message: str):
+        import smtplib
         server = smtplib.SMTP("localhost", 1025)
-        server.sendmail(
-            "[email]",
-            "[email]",
-            f"Welcome {self.name}!",
-        )
+        server.sendmail("[email]", to, message)
         server.quit()
 
 
 class FullTimeEmployee(Employee):
-    """Violates LSP: changes the return type contract of calculate_salary."""
+    """Retorna float, igual que el padre — no rompe el contrato."""
 
-    def calculate_salary(self):
-        # Returns a string instead of a number — breaks substitutability
-        return f"${self.base_salary * 1.0}"
+    def calculate_salary(self) -> float:
+        return self.base_salary * 1.0
 
 
 class ContractEmployee(Employee):
-    """Violates LSP: raises where the parent never does."""
+    """Valida en __init__, no sorprende en calculate_salary."""
 
-    def calculate_salary(self):
-        if self.base_salary <= 0:
+    def __init__(self, name: str, role: str, base_salary: float):
+        if base_salary <= 0:
             raise ValueError("Contract employees must have a positive salary")
+        super().__init__(name, role, base_salary)
+
+    def calculate_salary(self) -> float:
         return self.base_salary * 1.1
 
 
-# --- Violates OCP: adding a new report type requires modifying this function ---
+class ReportGenerator(ABC):
+    """Clase base — agregar un formato nuevo = crear una subclase nueva."""
 
-def generate_report(employee, report_type):
-    """Every new format means editing this function — not open for extension."""
-    if report_type == "text":
+    @abstractmethod
+    def generate(self, employee: Employee) -> str:
+        ...
+
+
+class TextReport(ReportGenerator):
+    def generate(self, employee: Employee) -> str:
         return f"Report: {employee.name} earns {employee.calculate_salary()}"
-    elif report_type == "html":
+
+
+class HtmlReport(ReportGenerator):
+    def generate(self, employee: Employee) -> str:
         return f"<h1>{employee.name}</h1><p>Salary: {employee.calculate_salary()}</p>"
-    elif report_type == "json":
+
+
+class JsonReport(ReportGenerator):
+    def generate(self, employee: Employee) -> str:
         return json.dumps({"name": employee.name, "salary": employee.calculate_salary()})
-    else:
-        raise ValueError(f"Unknown report type: {report_type}")
 
 
-# --- Violates ISP: one fat interface forces implementers to stub unused methods ---
 
-class IWorker:
-    """Fat interface — not every worker codes, manages, AND does design."""
-
-    def code(self):
-        raise NotImplementedError
-
-    def manage_team(self):
-        raise NotImplementedError
-
-    def design_ui(self):
-        raise NotImplementedError
-
-    def write_docs(self):
-        raise NotImplementedError
+class ICoder(ABC):
+    @abstractmethod
+    def code(self) -> str:
+        ...
 
 
-class Developer(IWorker):
-    def code(self):
+class IManager(ABC):
+    @abstractmethod
+    def manage_team(self) -> str:
+        ...
+
+
+class IDesigner(ABC):
+    @abstractmethod
+    def design_ui(self) -> str:
+        ...
+
+
+class IDocWriter(ABC):
+    @abstractmethod
+    def write_docs(self) -> str:
+        ...
+
+
+
+class Developer(ICoder, IDocWriter):
+    def code(self) -> str:
         return "Writing code"
 
-    # Forced to implement methods that make no sense for a developer
-    def manage_team(self):
-        pass  # Not applicable
-
-    def design_ui(self):
-        pass  # Not applicable
-
-    def write_docs(self):
+    def write_docs(self) -> str:
         return "Writing technical docs"
 
 
-class Manager(IWorker):
-    def code(self):
-        pass  # Not applicable
-
-    def manage_team(self):
+class Manager(IManager):
+    def manage_team(self) -> str:
         return "Managing the team"
 
-    def design_ui(self):
-        pass  # Not applicable
 
-    def write_docs(self):
-        pass  # Not applicable
+class TechLead(ICoder, IManager):
+    """Combina interfaces según lo que realmente hace."""
+
+    def code(self) -> str:
+        return "Writing code"
+
+    def manage_team(self) -> str:
+        return "Leading the team"
 
 
-# --- Violates DIP: high-level module depends directly on low-level concrete class ---
 
-class MySQLDatabase:
-    """Low-level persistence detail."""
+class Database(ABC):
+    """Abstracción — el servicio no sabe ni le importa qué DB se usa."""
 
-    def connect(self):
-        return "Connected to MySQL"
+    @abstractmethod
+    def save(self, data: str) -> str:
+        ...
 
-    def save(self, data):
+
+class MySQLDatabase(Database):
+    def save(self, data: str) -> str:
         return f"Saved {data} to MySQL"
 
 
+class PostgresDatabase(Database):
+    def save(self, data: str) -> str:
+        return f"Saved {data} to Postgres"
+
+
 class EmployeeService:
-    """High-level service tightly coupled to MySQLDatabase — no abstraction layer."""
+    """Depende de abstracciones (Database, Notifier) inyectadas por constructor."""
 
-    def __init__(self):
-        # Direct instantiation of a concrete dependency
-        self.db = MySQLDatabase()
+    def __init__(self, db: Database, notifier: Notifier):
+        self.db = db
+        self.notifier = notifier
 
-    def hire(self, employee):
-        employee.save_to_file("employees.json")  # also calls SRP-violating method
+    def hire(self, employee: Employee) -> str:
         self.db.save(employee.name)
-        employee.send_welcome_email()
+        self.notifier.send("[email]", f"Welcome {employee.name}!")
         return f"{employee.name} hired successfully"
